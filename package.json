@@ -15,10 +15,13 @@
     "publish:ci": "run-s build publish",
     "validate:projects": "node scripts/validate-projects.js",
     "build:projects": "node scripts/build-projects.js",
+    "publish:projects": "node scripts/publish-projects.js",
+    "publish:projects:ci": "run-s build:projects publish:projects",
     "test": "node --test test/*.test.js",
     "format": "prettier --write \"{,!(node_modules)/**/}*.{js,jsx,svelte}\""
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1034.0",
     "fs-extra": "^9.0.1",
     "semver": "^7.5.4",
     "tar": "^7.5.22"

@@ -2,9 +2,13 @@ const assert = require("node:assert/strict")
 const fs = require("node:fs/promises")
 const os = require("node:os")
 const path = require("node:path")
+const { promisify } = require("node:util")
+const { execFile } = require("node:child_process")
 const test = require("node:test")
 const Controller = require("../src/controller")
 const { getProjectOptions } = require("../src/projectOptions")
+
+const execute = promisify(execFile)
 
 test("the build uses the configured public origin and existing bucket", () => {
   const options = getProjectOptions({
@@ -58,4 +62,25 @@ test("legacy discovery and manifest ignore native Project inputs", async (t) => 
     "component",
   ])
   assert.equal(manifest.templates.app.app.key, "app/example")
+})
+
+test("an empty build plan skips publishing without AWS configuration", async (t) => {
+  const outputPath = await fs.mkdtemp(
+    path.join(os.tmpdir(), "empty-project-publication-")
+  )
+  t.after(() => fs.rm(outputPath, { recursive: true, force: true }))
+  await fs.writeFile(
+    path.join(outputPath, "publication.json"),
+    JSON.stringify({ objects: [], pointer: null, templates: [] })
+  )
+  const env = { ...process.env, PROJECT_TEMPLATE_OUTPUT_PATH: outputPath }
+  delete env.AWS_S3_BUCKET
+  delete env.AWS_ACCESS_KEY_ID
+  delete env.AWS_SECRET_ACCESS_KEY
+  const result = await execute(
+    process.execPath,
+    [path.join(__dirname, "..", "scripts", "publish-projects.js")],
+    { env }
+  )
+  assert.match(result.stdout, /existing S3 catalogue was left in place/)
 })
