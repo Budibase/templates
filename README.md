@@ -1,6 +1,6 @@
 # Budibase Templates
 
-For native Project templates, use the [Project catalogue guide](#project-templates) below. The existing app template workflow remains available. The [`v2-archive` branch](https://github.com/Budibase/templates/tree/v2-archive) preserves this repository before the Project publisher was introduced.
+For native Project templates, use the [Project publishing workflow](#project-templates) below. The existing app template workflow remains available. The [`v2-archive` branch](https://github.com/Budibase/templates/tree/v2-archive) preserves this repository before the Project publisher was introduced.
 
 ## Adding a Template
 
@@ -59,4 +59,39 @@ Use `x.y.z` template versions. Bump the version when changing the archive or a l
 
 The archive must be an unencrypted native Project package from the permission-preserving exporter, with `containsPermissions: true` and `permissions.json`, at most 50 MiB compressed and 100 MiB expanded. The builder rejects legacy workspace/app exports, invalid manifests, unsafe archive paths, links and oversized packages. Publishing exposes the archive to public download, so use suitable sample data and verify the export's contents.
 
-`yarn build:projects` creates the versioned catalogue and a local `publication.json` plan in `dist/project/`. It never contacts AWS.
+### Build and publish
+
+`yarn build:projects` creates a reviewable local build and `publication.json` plan. It never contacts AWS. `yarn publish:projects` publishes that exact plan; `yarn publish:projects:ci` runs both in order.
+
+| Setting                                                                    | Purpose                                                                                                                                             |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AWS_S3_BUCKET`                                                            | Existing target bucket; required for a nonempty publication.                                                                                        |
+| `AWS_REGION`                                                               | Bucket region; defaults to `eu-west-1`.                                                                                                             |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional `AWS_SESSION_TOKEN` | Standard AWS credentials; the SDK credential chain also supports local profiles and roles.                                                          |
+| `PROJECT_TEMPLATE_REPOSITORY_URL`                                          | Public HTTPS origin without a path prefix. Defaults to the target bucket's regional S3 URL, or the Budibase production origin for local validation. |
+| `PROJECT_CATALOGUE_VERSION`                                                | Immutable catalogue release identifier. CI uses the workflow run ID and attempt; local builds default to a timestamp.                               |
+| `PROJECT_CATALOGUE_PUBLISHED_AT`                                           | Optional ISO publication timestamp for a reproducible local build.                                                                                  |
+| `PROJECT_TEMPLATE_OUTPUT_PATH`                                             | Optional local output directory; defaults to `dist/project`.                                                                                        |
+
+The publisher writes only these paths:
+
+```text
+artifacts/project/<slug>/<version>/project.tar.gz
+artifacts/project/<slug>/<version>/<optional-preview>
+catalogue/project/v1/releases/<catalogue-version>.json
+catalogue/project/v1/current.json
+```
+
+It validates local bytes, checks existing immutable objects, uploads and verifies artefacts and the release, and replaces `current.json` last. Before promotion, every versioned object must also pass an anonymous HTTPS download with matching size and SHA-256 from the configured public origin, including reused objects. Public checks reject redirects and time out after 15 seconds. A failure before promotion leaves the previous pointer active. After writing the pointer, the publisher verifies its public bytes against the local pointer. If this check fails, the command reports the affected release and leaves the written pointer in place for investigation. Matching immutable files are reused; different bytes at an existing version fail. The Project publisher uses only `GetObject` and `PutObject`, and does not create buckets or replace bucket policies. Grant those operations for the two Project prefixes, plus bucket-level `s3:ListBucket` so S3 returns a distinguishable missing-object response during preflight. Without that permission, S3 returns `403` for missing objects; see the [GetObject permissions documentation](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html). An empty source directory skips publication and keeps any existing remote catalogue active.
+
+The bucket or CDN must serve the catalogue and artefacts anonymously over HTTPS without redirects. Previews must also be browser-readable. Serve archives as `application/gzip`, without `Content-Encoding: gzip`; the consumer verifies the compressed bytes. Versioned files use immutable caching; the active pointer uses `no-cache`. Rollback consists of restoring the pointer's previous catalogue version and checksum.
+
+Pull requests run validation and tests without AWS credentials. Merges to `master` and manual workflow runs from `master` publish legacy templates and the Project catalogue in separate jobs, using the existing AWS repository secrets. Production workflow runs are serialised; manual runs on other branches only validate. Set the optional repository variable `PROJECT_TEMPLATE_REPOSITORY_URL` only when the public origin differs from the bucket's regional URL. No production Project entry is included in this change; the first real template must be supplied by its content owner.
+
+### Budibase rollout
+
+Deploy the full Budibase template stack, from [the Projects rollout](https://github.com/Budibase/budibase/pull/20305) and [catalogue and import](https://github.com/Budibase/budibase/pull/19862) through [the gallery](https://github.com/Budibase/budibase/pull/19863) to [links and destinations](https://github.com/Budibase/budibase/pull/19864). This includes the workspace refresh and sign-in changes. The server, builder and worker must all be updated, including the permission-preserving Project importer. Enable `TEMPLATES`. The server's `PROJECT_TEMPLATE_REPOSITORY_URL` must point to the same public root used here; its current default is `https://prod-budi-templates.s3-eu-west-1.amazonaws.com`.
+
+Website CTAs must reach the deployed builder, for example `/builder?template=project%2Fservice-desk`. The website's currently reserved import/download fields also need their menu activated. Verify existing-user and new-signup journeys across Cloud tenant domains using the normal cookie/JWT configuration. External credentials and other import setup requirements still need to be completed by the installing user.
+
+After the initial rollout and one real hosted import are verified, publishing further compatible templates is a content operation with no Budibase code deployment.
